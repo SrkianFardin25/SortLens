@@ -111,6 +111,7 @@ def create(
     if len(rows) != len(ids):
         raise PlanError("some files are not in the database")
     idset = set(ids)
+    claimed_sidecars: set[tuple[str, str]] = set()
     items: list[tuple[Any, ...]] = []
     for r in rows:
         root = Path(r["root"])
@@ -142,9 +143,13 @@ def create(
                 action, note = "skip", "already in that folder"
             src, dst = str(src_p), str(dst_p) if action == "move" else ""
             if action == "move" and r["sidecar"]:
+                key = (r["root"], r["sidecar"])
                 if _sidecar_shared(con, r, idset):
                     note = "sidecar JSON stays: another file uses it"
+                elif key in claimed_sidecars:
+                    note = "sidecar JSON moves with another item in this plan"
                 else:
+                    claimed_sidecars.add(key)
                     side_src = str(root / r["sidecar"])
                     side_dst = str(dst_p.parent / Path(r["sidecar"]).name)
         items.append((r["id"], src, dst, side_src, side_dst, action, note))
@@ -337,6 +342,11 @@ def apply(
                 if ssrc and Path(ssrc).is_file():
                     real_sdst = str(move_file(Path(ssrc), Path(sdst), approval=ok,
                                               log_path=log_path, note={**note_, "sidecar": True}))  # fmt: skip
+                    con.execute(
+                        "UPDATE media SET sidecar=? WHERE root=? AND sidecar=? "
+                        "AND id IN (SELECT media_id FROM plan_items WHERE plan_id=?)",
+                        (_rel(root, real_sdst), root, _rel(root, ssrc), plan_id),
+                    )
                 else:
                     real_sdst = ""
                 _record_move(con, mid, root, real_dst, real_sdst, p["kind"] == "trash")
@@ -400,8 +410,13 @@ def undo(
                 note_ = {"item": iid, "media": mid, "undo": True}
                 back = move_file(Path(dst), Path(src), approval=ok, log_path=log_path, note=note_)
                 if sdst and Path(sdst).is_file() and not Path(ssrc).exists():
-                    move_file(Path(sdst), Path(ssrc), approval=ok, log_path=log_path,
-                              note={**note_, "sidecar": True})  # fmt: skip
+                    back_sc = move_file(Path(sdst), Path(ssrc), approval=ok, log_path=log_path,
+                                        note={**note_, "sidecar": True})  # fmt: skip
+                    con.execute(
+                        "UPDATE media SET sidecar=? WHERE root=? AND sidecar=? "
+                        "AND id IN (SELECT media_id FROM plan_items WHERE plan_id=?)",
+                        (_rel(root, str(back_sc)), root, _rel(root, sdst), plan_id),
+                    )
                 con.execute(
                     "UPDATE media SET rel_path=?, in_trash=0, sidecar=CASE WHEN ?!='' THEN ? "
                     "ELSE sidecar END WHERE id=?",

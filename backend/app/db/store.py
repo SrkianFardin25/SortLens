@@ -11,7 +11,7 @@ from app.importers.base import AlbumRecord, MediaRecord
 
 # Bump when importers start reading new facts: rows saved by an older version are re-read
 # on the next import even if the file itself did not change.
-IMPORTER_VERSION = 2
+IMPORTER_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS media (

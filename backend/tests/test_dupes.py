@@ -144,3 +144,18 @@ def test_loose_file_kept_over_zip_copy_and_bytes_counted(tmp_path: Path) -> None
     roles = {(bool(f["container"]), f["role"]) for f in exact[0]["files"]}
     assert roles == {(False, "keep"), (True, "extra")}  # laptop file kept, zip copy extra
     assert res.counts["extra_bytes"] == len(a) + len(small)  # exact + near both counted
+
+
+def test_locked_folder_skipped_and_byte_counts(tmp_path: Path) -> None:
+    con, _, _ = _setup(tmp_path)
+    z = tmp_path / "locked.zip"
+    with zipfile.ZipFile(z, "w") as w:
+        w.writestr("Takeout/Google Photos/Locked Folder/b.jpg", picture(2, 512))
+    store.import_records(con, scan_takeout([z]), source="takeout", root=str(tmp_path))
+
+    res = dupes.run(con)
+    assert dupes.NEAR_DISTANCE == 4
+    c = res.counts
+    assert c["near_bytes"] > 0 and c["album_copy_bytes"] > 0
+    for g in dupes.groups(con, res.run_id):
+        assert all("Locked Folder" not in f["rel_path"] for f in g["files"])

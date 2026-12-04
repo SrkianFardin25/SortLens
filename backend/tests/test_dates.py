@@ -144,3 +144,18 @@ def test_heic_exif() -> None:
     buf = io.BytesIO()
     Image.new("RGB", (16, 16)).save(buf, "HEIF", exif=ex)
     assert exif_date(buf.getvalue()) == (TS(2022, 3, 4, 9, 6, 7), -240)
+
+
+def test_corrupt_mtime_is_skipped(tmp_path: Path) -> None:
+    d = tmp_path / "pics"
+    d.mkdir()
+    con = store.connect(tmp_path / "s.db")
+    con.execute(
+        "INSERT INTO media (source,root,container,rel_path,name,kind,size,mtime,imported_at) "
+        "VALUES ('folder',?,'','bad.jpg','bad.jpg','photo',1,1e16,1)",
+        (str(d),),
+    )
+    con.commit()
+    res = run_dates(con)
+    assert res["missing"] == 1
+    assert rows(con)["bad.jpg"][0] is None and rows(con)["bad.jpg"][3] is not None

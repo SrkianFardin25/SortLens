@@ -149,8 +149,11 @@ def run_dates(
                 if new[0] is None and (fn := filename_date(name, now)):
                     new = (fn[0], fn[1], None)
                 if new[0] is None and source != "takeout" and mtime and mtime >= 0:
-                    dt = datetime.fromtimestamp(mtime, UTC)
-                    if _valid(dt, now):
+                    try:
+                        dt: datetime | None = datetime.fromtimestamp(mtime, UTC)
+                    except (OverflowError, OSError, ValueError):
+                        dt = None
+                    if dt is not None and _valid(dt, now):
                         new = (mtime, "file", None)
             con.execute(
                 "UPDATE media SET taken_at=?, taken_at_source=?, taken_at_offset=?, "

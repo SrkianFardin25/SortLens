@@ -16,6 +16,7 @@ One file per task, numbered in build order. A coding agent gets exactly one task
 | 07 | [Review + undo](07-review-undo.md) | done |
 | 08 | [Windows one-command setup](08-windows-setup.md) | done |
 | 09 | [Fixes from the end-to-end check](09-e2e-fixes.md) | done |
+| 10 | [Real Takeout audit fixes](10-real-takeout-fixes.md) | done |
 
 After 09 the v1 backend is complete and checked end to end on generated data. Next: the real Takeout test, then the UI (each gets a task file when its turn comes).
 

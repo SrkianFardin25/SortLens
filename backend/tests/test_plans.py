@@ -203,3 +203,37 @@ def test_solo_says_models_missing_not_install(tmp_path: Path, monkeypatch, capsy
     assert main(["solo", "Me", "--photo", str(ref)]) == 2
     err = capsys.readouterr().err
     assert "models download" in err and "pip install" not in err
+
+
+def test_shared_sidecar_moved_once_and_restored(tmp_path: Path) -> None:
+    t = tmp_path / "Takeout"
+    y = t / "Google Photos" / "Photos from 2024"
+    y.mkdir(parents=True)
+    (y / "p.jpg").write_bytes(b"p")
+    (y / "p-edited.jpg").write_bytes(b"pe")
+    (y / "p.jpg.json").write_text(
+        json.dumps({"title": "p.jpg", "photoTakenTime": {"timestamp": "1"}})
+    )
+    con = store.connect(tmp_path / "s.db")
+    store.import_records(con, scan_takeout([t]), source="takeout", root=str(t))
+    mids = _ids(con, "p.jpg", "p-edited.jpg")
+    pid = plans.create(con, mids, kind="move", dest=Path("Out"))
+    p = plans.get(con, pid)
+    assert p
+    assert sum(1 for it in p["items"] if it["sidecar_src"]) == 1
+
+    log = tmp_path / "u"
+    res = plans.apply(con, pid, p["code"], log_path=log)
+    assert res == {"todo": 2, "moved": 2, "marked": 0, "failed": 0}
+    assert (t / "Out" / "p.jpg.json").exists() and not (y / "p.jpg.json").exists()
+    assert dict(con.execute("SELECT name, sidecar FROM media")) == {
+        "p.jpg": "Out/p.jpg.json",
+        "p-edited.jpg": "Out/p.jpg.json",
+    }
+
+    plans.undo(con, pid, p["code"], log_path=log)
+    assert (y / "p.jpg.json").exists() and not (t / "Out" / "p.jpg.json").exists()
+    assert dict(con.execute("SELECT name, sidecar FROM media")) == {
+        "p.jpg": "Google Photos/Photos from 2024/p.jpg.json",
+        "p-edited.jpg": "Google Photos/Photos from 2024/p.jpg.json",
+    }

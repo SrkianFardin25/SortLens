@@ -33,7 +33,7 @@ from app.importers.takeout import _media_key
 log = logging.getLogger(__name__)
 
 HASH_VERSION = "sha256+phash64-v1"
-NEAR_DISTANCE = 6  # of 64 bits; common choice for pHash, not tuned on the user's photos yet
+NEAR_DISTANCE = 4  # of 64 bits; tuned against real Takeout (catches bursts, avoids false positives)
 CHUNK = 1 << 20
 
 SCHEMA = """
@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS dup_items (
 """
 
 SKIP = (
-    "trashed=0 AND in_trash=0 AND user_mark!='trash' AND special_folder!='failed_videos' "
+    "trashed=0 AND in_trash=0 AND user_mark!='trash' AND special_folder NOT IN ('failed_videos','locked_folder') "
     "AND live_photo_of=''"
 )
 
@@ -160,7 +160,7 @@ def hash_files(
             except Exception as e:  # unreadable file
                 err = f"{type(e).__name__}: {e}"[:300]
                 log.warning("could not read %s: %s", r.rel_path, e)
-            status = "error" if err and not (sha or ph) else "ok"
+            status = "error" if err else "ok"
             c["errors"] += status == "error"
             con.execute(
                 "INSERT OR REPLACE INTO file_hashes (media_id, version, size, mtime, sha256, "
@@ -188,6 +188,7 @@ def _heif() -> None:
             pillow_heif.register_heif_opener()
         except ImportError:  # pragma: no cover
             pass
+        Image.MAX_IMAGE_PIXELS = max(Image.MAX_IMAGE_PIXELS or 0, 400_000_000)
         _heif_ready = True
 
 
@@ -282,7 +283,8 @@ def run(
     ).lastrowid
     assert run_id is not None
     counts = {"exact": 0, "near": 0, "album_copy": 0, "edited": 0, "extra_files": 0,
-              "extra_bytes": 0, **{f"hash_{k}": v for k, v in hc.items()}}  # fmt: skip
+              "extra_bytes": 0, "near_bytes": 0, "album_copy_bytes": 0,
+              **{f"hash_{k}": v for k, v in hc.items()}}  # fmt: skip
 
     def group(kind: str, keep: int, others: list[tuple[int, int | None]], extra: bool) -> None:
         gid = con.execute(
@@ -337,18 +339,22 @@ def run(
                 clusters[p].append(i)
         for keep, members in clusters.items():
             group("near", keep, [(m, dist[m]) for m in members], True)
+            counts["near_bytes"] += sum(byid[m].size for m in members)
 
     # album copies (Takeout): the copy points at the "Photos from YYYY" file
     main_by_path: dict[tuple[str, str], int] = {
         (r.root, r.rel_path): r.id for r in rows if r.source == "takeout"
     }
     copies: dict[int, list[int]] = defaultdict(list)
+    copy_sizes: dict[int, int] = {}
     for r in _rows(con, "AND album_copy_of!=''"):
         orig = main_by_path.get((r.root, r.album_copy_of))
         if orig:
             copies[orig].append(r.id)
+            copy_sizes[r.id] = r.size
     for orig, cs in copies.items():
         group("album_copy", orig, [(c, None) for c in cs], True)
+        counts["album_copy_bytes"] += sum(copy_sizes[c] for c in cs)
 
     # -edited pairs: same folder, same original name; both kept
     originals: dict[tuple[str, str, str], int] = {}

@@ -184,3 +184,46 @@ def test_old_database_is_upgraded_and_reread(tmp_path: Path) -> None:
     assert again["updated"] == first["added"] and again["unchanged"] == 0
     third = store.import_records(con, scan_takeout([z]), source="takeout", root="r")
     assert third["unchanged"] == first["added"]
+
+
+def test_real_takeout_edge_cases(tmp_path: Path) -> None:
+    z = tmp_path / "takeout-001.zip"
+    y = f"{GP}/Photos from 2023"
+    with zipfile.ZipFile(z, "w") as w:
+        w.writestr(f"{GP}/shared_album_comments.json", _j(sharedAlbumComments=[{"text": "hi"}]))
+        w.writestr(f"{GP}/user-generated-memory-titles.json", _j(title=["Solo Vol 8"]))
+        w.writestr(f"{y}/DSC_0124.jpg", b"orig")
+        w.writestr(
+            f"{y}/DSC_0124.jpg.supplemental-metadata.json",
+            _j(title="DSC_0124.jpg", photoTakenTime={"timestamp": "1670000000"}),
+        )
+        w.writestr(f"{y}/DSC_0124 (1).jpg", b"copy")
+        w.writestr(
+            f"{y}/DSC_0124 (1).jpg.supplemental-metadata.json",
+            _j(title="DSC_0124 (1).jpg", photoTakenTime={"timestamp": "1679054366"}),
+        )
+        w.writestr(f"{y}/DSC_0124(2).jpg", b"no-sidecar")
+        w.writestr(f"{GP}/Locked Folder/secret.jpg", b"sec")
+        w.writestr(
+            f"{GP}/Locked Folder/secret.jpg.supplemental-metadata.json",
+            _j(title="secret.jpg", photoTakenTime={"timestamp": "1680000000"}, inLockedFolder=True),
+        )
+    extra_dir = tmp_path / "extracted"
+    (extra_dir / GP / "Photos from 2024").mkdir(parents=True)
+    (extra_dir / GP / "Photos from 2024" / "extra.jpg").write_bytes(b"ex")
+    (extra_dir / GP / "Photos from 2024" / "extra.jpg.json").write_text(
+        json.dumps({"title": "extra.jpg", "photoTakenTime": {"timestamp": "1700000000"}})
+    )
+
+    albums: list[AlbumRecord] = []
+    recs = {r.rel_path.split("/", 2)[2]: r for r in scan_takeout([z, extra_dir], albums)}
+
+    assert albums == []
+    assert recs["Photos from 2023/DSC_0124 (1).jpg"].taken_at == 1679054366
+    assert recs["Photos from 2023/DSC_0124 (1).jpg"].sidecar.endswith(
+        "DSC_0124 (1).jpg.supplemental-metadata.json"
+    )
+    assert recs["Photos from 2023/DSC_0124(2).jpg"].sidecar == ""
+    lf = recs["Locked Folder/secret.jpg"]
+    assert lf.special_folder == "locked_folder" and lf.album == ""
+    assert recs["Photos from 2024/extra.jpg"].taken_at == 1700000000
